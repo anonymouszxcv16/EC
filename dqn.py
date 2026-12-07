@@ -364,7 +364,8 @@ class Agent():
         self.optimizer.step()
 
         if "MC" in self.args.policy:
-            if self.t % self.args.interval == 0 and self.unconscious_memory.size > 0:
+            # old: if self.t % self.args.interval == 0 and self.unconscious_memory.size > 0:
+            if self.t % self.args.interval == 0:
                 state, action, next_state, reward, correction, done = self.memory.select()
                 self.unconscious_memory.push(state, action, next_state, reward, correction, 0, done)
 
