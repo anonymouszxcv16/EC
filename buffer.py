@@ -97,13 +97,16 @@ class LAP(object):
 
 		self.size -= len(idxs)
 
+		self.ptr -= len(idxs)
+
 	# Fit all rewards of tuples up to <fit_max> tuples according the conscious replay value reward ratio
 	def fit(self):
 		idxs = range(self.size)
 		self.reward[:self.size, 0] = self.r_correction[idxs, 0]
 		self.mc_score[:self.size, 0] = self.mc_correction[idxs, 0]
 
-		sample = self.sample(ind=torch.range(0, self.size, dtype=torch.int64, device=self.args.device))
+		# old: sample = self.sample(ind=torch.range(0, self.size, dtype=torch.int64, device=self.args.device))
+		sample = self.sample(ind=torch.range(0, self.size - 1, dtype=torch.int64, device=self.args.device))
 
 		self.remove(idxs)
 
@@ -142,7 +145,8 @@ class LAP(object):
 			end = start + self.batch_size - 1
 
 			self.ind = torch.range(start, end, dtype=torch.int64)
-		elif prioritized:
+		elif prioritized or ("PER" in self.args.policy or "PSER" in self.args.policy or "RELO" in self.args.policy):
+			# print("prioritized")
 			csum = torch.cumsum(self.priority[:self.size], 0)
 			val = torch.rand(size=(self.batch_size,), device=self.device) * csum[-1]
 			self.ind = torch.searchsorted(csum, val).cpu().data.numpy()
@@ -180,6 +184,8 @@ class LAP(object):
 		self.reward = torch.tensor(dataset['rewards'].reshape(-1, 1), dtype=torch.float, device=self.device)
 		self.not_done = torch.tensor(1. - dataset['terminals'].reshape(-1, 1), dtype=torch.float, device=self.device)
 		self.size = self.state.shape[0]
+
+		self.ptr = self.size
 
 		if self.prioritized:
 			self.priority = torch.ones(self.size).to(self.device)

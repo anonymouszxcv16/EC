@@ -287,7 +287,8 @@ class Agent():
         action = batch['action']
         reward = batch['reward']
 
-        if "SALE" in self.args.policy:
+        # old: if "SALE" in self.args.policy:
+        if "SALE" in self.args.policy or "MC" in self.args.policy:
             with torch.no_grad():
                 next_zs = self.encoder.zs(batch['next_state'])
 
@@ -300,6 +301,8 @@ class Agent():
             encoder_loss.backward()
             self.encoder_optimizer.step()
 
+            # print(encoder_loss)
+
         # Q-values
         with torch.no_grad():
             zs = self.fixed_encoder.zs(state)
@@ -309,12 +312,14 @@ class Agent():
             self.memory.zsa[batch['idxs']] = zsa
 
         q = self.policy_net(state, zs).squeeze(2).gather(index=action.reshape(1, state.shape[0], 1), dim=-1).flip(0).squeeze(-1)
-        q_next = torch.zeros(self.args.N, state.shape[0], device=self.args.device, dtype=torch.long)
+        q_next = torch.zeros(self.args.N, state.shape[0], device=self.args.device, dtype=torch.float32) # dtype=torch.long)
 
         with torch.no_grad():
             zs_target = self.fixed_encoder_target.zs(non_final_next_states)
             q_next[:, non_final_mask] = (self.target_net(non_final_next_states, zs_target).amax(-1).squeeze(-1).clone().detach().to(self.args.device,
-                                                                                                                                    dtype=torch.long))
+                                                                                                                                    # dtype=torch.long))
+                                                                                                                                    dtype=torch.float32))
+            # print(q_next.mean())
 
         # Target
         reward_batch = reward.reshape(1, reward.shape[0])
@@ -368,7 +373,9 @@ class Agent():
             if self.t % self.args.interval == 0:
                 state, action, next_state, reward, correction, done = self.memory.select()
                 self.unconscious_memory.push(state, action, next_state, reward, correction, 0, done)
+                # print("select")
 
             if self.t % self.args.interval == self.args.interval // 2 and self.unconscious_memory.size > 0:
                 batch = self.unconscious_memory.fit()
                 self.memory.push(batch['state'], batch['action'], batch['next_state'], batch['reward'], batch['reward'], batch['zsa'], batch['done'])
+                # print("correct")

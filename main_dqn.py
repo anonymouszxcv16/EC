@@ -7,7 +7,7 @@ import gym
 import procgen
 
 from dqn import Agent
-from helpers_dqn import PreprocessFrame, make_env
+from helpers import PreprocessFrame, make_env
 
 def train_offline(agent, env_eval, args):
     # Logs.

@@ -1,4 +1,5 @@
 import copy
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -43,7 +44,9 @@ class Hyperparameters:
     encoder_lr: float = 3e-4
 
     # CQL
-    alpha_cql: float = .01
+    alpha_cql: float = 5 # old: .01
+    cql_n_actions: int = 10
+    cql_temp: float = 1
 
     # Critic Model
     critic_hdim: int = 256
@@ -268,22 +271,85 @@ class Agent(object):
         # reinforce
         self.loss_tot = 0
 
-    def compute_cql_loss(self, state, action):
+    def compute_cql_loss(self, state, action, next_state):
+        batch_size = state.shape[0]
+        action_dim = action.shape[-1]
+
+        # --- Sample actions (no gradients needed for the action tensors themselves) ---
         with torch.no_grad():
-            zs = self.fixed_encoder_target.zs(state)
-            actor, _ = self.actor_target(state, zs, deterministic=False)
-            zsa_actor = self.fixed_encoder_target.zsa(zs, actor)
-            zsa = self.fixed_encoder_target.zsa(zs, action)
+            # 1. Random uniform actions
+            random_actions = torch.FloatTensor(
+                batch_size, self.hp.cql_n_actions, action_dim
+            ).uniform_(-1, 1).to(state.device)
 
-            q_values = self.critic_target(state, actor, zsa_actor, zs).mean(1, keepdim=True)
+            # 2. Current-policy actions for this state
+            fixed_zs = self.fixed_encoder.zs(state.unsqueeze(1).repeat(1, self.hp.cql_n_actions, 1).reshape(-1, state.shape[-1]))
+            current_actions, current_log_pis = self.actor(
+                state.unsqueeze(1).repeat(1, self.hp.cql_n_actions, 1).reshape(-1, state.shape[-1]),
+                fixed_zs
+            )
+            current_actions = current_actions.reshape(batch_size, self.hp.cql_n_actions, action_dim)
+            current_log_pis = current_log_pis.reshape(batch_size, self.hp.cql_n_actions)
+            current_log_pis = current_log_pis.unsqueeze(-1)
+            current_log_pis = current_log_pis.expand(batch_size, self.hp.cql_n_actions, self.args.N)
 
-            # Current Q-values (for data actions)
-            y = self.critic_target(state, action, zsa, zs).mean(1, keepdim=True)
+            # 3. Current-policy actions for next_state
+            fixed_zs_next = self.fixed_encoder.zs(next_state.unsqueeze(1).repeat(1, self.hp.cql_n_actions, 1).reshape(-1, state.shape[-1]))
+            next_actions, next_log_pis = self.actor(
+                next_state.unsqueeze(1).repeat(1, self.hp.cql_n_actions, 1).reshape(-1, state.shape[-1]),
+                fixed_zs_next
+            )
+            next_actions = next_actions.reshape(batch_size, self.hp.cql_n_actions, action_dim)
+            next_log_pis = next_log_pis.reshape(batch_size, self.hp.cql_n_actions)
+            # old: next_log_pis = next_log_pis.unsqueeze(-1).reshape(batch_size, self.args.cql_n_actions, self.args.N)
+            next_log_pis = next_log_pis.unsqueeze(-1).expand(batch_size, self.hp.cql_n_actions, self.args.N)
 
-        # Q values actor log sum exp.
-        penalty_target = torch.logsumexp(q_values, dim=1, keepdim=True)
-        cql_loss = (penalty_target - y).mean()
+        # --- Q-values for sampled actions (gradients flow through critic) ---
+        # Expand state to (batch, n_actions, state_dim) then flatten for critic
+        state_rep = state.unsqueeze(1).repeat(1, self.hp.cql_n_actions, 1).reshape(-1, state.shape[-1])
 
+        fixed_zs = self.fixed_encoder.zs(state_rep)
+        fixed_zsa = self.fixed_encoder.zsa(fixed_zs, random_actions.reshape(-1, action_dim))
+
+        q1_rand = self.critic(state_rep, random_actions.reshape(-1, action_dim), fixed_zsa, fixed_zs)
+        # old: q1_rand = q1_rand.reshape(batch_size, self.args.cql_n_actions)
+        q1_rand = q1_rand.reshape(batch_size, self.hp.cql_n_actions, self.args.N)
+
+        fixed_zsa = self.fixed_encoder.zsa(fixed_zs, current_actions.reshape(-1, action_dim))
+
+        q1_current = self.critic(state_rep, current_actions.reshape(-1, action_dim), fixed_zsa, fixed_zs)
+        # old: q1_current = q1_current.reshape(batch_size, self.args.cql_n_actions)
+        q1_current = q1_current.reshape(batch_size, self.hp.cql_n_actions, self.args.N)
+
+        fixed_zsa = self.fixed_encoder.zsa(fixed_zs, next_actions.reshape(-1, action_dim))
+
+        q1_next = self.critic(state_rep, next_actions.reshape(-1, action_dim), fixed_zsa, fixed_zs)
+        # old: q1_next = q1_next.reshape(batch_size, self.args.cql_n_actions)
+        q1_next = q1_next.reshape(batch_size, self.hp.cql_n_actions, self.args.N)
+
+        fixed_zs = self.fixed_encoder.zs(state)
+        fixed_zsa = self.fixed_encoder.zsa(fixed_zs, action)
+
+        # --- Q-value for dataset actions (gradients flow here too) ---
+        q1_data = self.critic(state, action, fixed_zsa, fixed_zs)  # (batch,)
+
+        # --- Importance sampling corrections ---
+        random_density = np.log(0.5 ** action_dim)  # log prob of uniform on [-1,1]^d
+
+        # Concatenate: [random | next-policy | current-policy], subtract log probs
+        cat_q1 = torch.cat([
+            q1_rand - random_density,  # (batch, n_actions)
+            q1_next - next_log_pis.detach(),  # (batch, n_actions)
+            q1_current - current_log_pis.detach(),  # (batch, n_actions)
+        ], dim=1)  # (batch, 3 * n_actions)
+
+        # --- CQL loss: logsumexp over sampled actions minus Q on dataset action ---
+        ood_value = torch.logsumexp(cat_q1 / self.hp.cql_temp, dim=1) * self.hp.cql_temp  # (batch,)
+        cql_loss = (ood_value - q1_data).mean()
+
+        # print("CQL", cql_loss)
+
+        # old: return cql_loss * self.cql_alpha
         return cql_loss
 
     def estimate_pser(self, td_loss, state):
@@ -325,6 +391,9 @@ class Agent(object):
 
     def train(self):
         self.training_steps += 1
+
+        t = self.t if self.args.offline == 0 else self.training_steps
+
         state, action, log_policy_old, next_state, reward, mc_score, zsa, not_done = self.conscious_replay.sample()
 
         # Update Encoder.
@@ -379,7 +448,8 @@ class Agent(object):
             Q_a = Q
 
         if "CQL" in self.args.policy:
-            cql_loss = self.compute_cql_loss(state, action)
+            # old: cql_loss = self.compute_cql_loss(state, action)
+            cql_loss = self.compute_cql_loss(state, action, next_state)
 
             critic_loss = .5 * td_loss + self.hp.alpha_cql * cql_loss
             critic_loss = LAP_huber(critic_loss)
@@ -487,13 +557,15 @@ class Agent(object):
                 self.actor_optimizer.step()
 
         if "MC" in self.args.policy:
-            if self.t % self.args.interval == 0:
+            if t % self.args.interval == 0:
+                # print(t, "select")
                 # select topk experiences
                 state, action, next_state, reward, r_correction, mc_correction, done = self.conscious_replay.select()
 
                 self.unconscious_replay.add(state, action, next_state, reward, r_correction, mc_correction, 0, done)
 
-            if self.t % self.args.interval == self.args.interval // 2 and self.unconscious_replay.size > 0:
+            if t % self.args.interval == self.args.interval // 2 and self.unconscious_replay.size > 0:
+                # print(t, "correct")
                 # fit experiences
                 state, action, log_policy, next_state, reward, mc_score, zsa, done = self.unconscious_replay.fit()
 
@@ -501,7 +573,8 @@ class Agent(object):
                 self.conscious_replay.add(state, action, next_state, reward, reward, mc_score, zsa, done, mc_score)
 
         # Update Iteration
-        if self.t % self.hp.target_update_rate == 0:
+        if t % self.hp.target_update_rate == 0:
+            # print(t, "target")
             self.actor_target.load_state_dict(self.actor.state_dict())
             self.critic_target.load_state_dict(self.critic.state_dict())
 

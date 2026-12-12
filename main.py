@@ -19,6 +19,9 @@ def train_offline(RL_agent, env, eval_env, args):
     losses = []
     rewards_mean, rewards_std, bc_losses, sale_losses, relo_losses = [], [], [], [], []
 
+    states_std = []
+    a_stds = []
+
     # Policy
     policy_best = []
 
@@ -28,7 +31,9 @@ def train_offline(RL_agent, env, eval_env, args):
 
     # Train loop.
     for t in range(int(args.max_timesteps + 1)):
-        maybe_evaluate_and_print(RL_agent, eval_env, evals, biases, variances, bias_stds, rewards_mean, rewards_std, bc_losses, sale_losses, relo_losses, times,
+        # maybe_evaluate_and_print(RL_agent, eval_env, evals, biases, variances, bias_stds, rewards_mean, rewards_std, bc_losses, sale_losses, relo_losses, times,
+        #                          losses, policy_best, t, start_time, args)
+        maybe_evaluate_and_print(RL_agent, eval_env, evals, biases, variances, bias_stds, rewards_mean, rewards_std, a_stds, bc_losses, sale_losses, relo_losses, states_std, times,
                                  losses, policy_best, t, start_time, args)
 
         # Train.
