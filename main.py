@@ -95,6 +95,7 @@ def train_online(RL_agent, env, eval_env, args):
             next_state, reward, done, trunc, _ = env.step({"action": action, "robust_type": args.noise_factor, "robust_config": args})
 
         ep_total_reward += reward
+        # print(RL_agent.t)
         ep_timesteps += 1
         ep_finished = float(done or trunc)
 
@@ -126,12 +127,15 @@ def train_online(RL_agent, env, eval_env, args):
             T = RL_agent.t - t0
             scores = torch.zeros((T, 1)).to(args.device)
 
+            # print(RL_agent.t, t0)
             # Gt
             for step in range(T):
                 # t
                 for t in range(step, T):
                     # r_t
-                    r_t = RL_agent.conscious_replay.reward[RL_agent.t - t0 + t]
+                    # old: r_t = RL_agent.conscious_replay.reward[RL_agent.t - t0 + t]
+                    r_t = RL_agent.conscious_replay.reward[t0 + t]
+                    # print(t0 + t)
 
                     # r_t ** discount
                     scores[step] += r_t * args.discount ** (t - step)
@@ -301,7 +305,9 @@ if __name__ == "__main__":
     parser.add_argument('--offline', default=0, type=int)
 
     # Exploration.
-    parser.add_argument("--timesteps_before_training", default=25_000, type=int)
+    # parser.add_argument("--timesteps_before_training", default=500, type=int)
+    # parser.add_argument("--timesteps_before_training", default=25_000, type=int)
+    parser.add_argument("--timesteps_before_training", default=1_000, type=int)
     parser.add_argument("--exploration_noise", default=.1, type=float)
     parser.add_argument("--discount", default=.99, type=float)
     parser.add_argument("--N", default=1, type=int)
@@ -310,14 +316,25 @@ if __name__ == "__main__":
     parser.add_argument("--W", default=5, type=int)
     parser.add_argument("--rho", default=0.7, type=float)
 
+    # AER
+    parser.add_argument("--lambda_aer", default=4, type=float)
+
+    # LaBER
+    parser.add_argument("--batch_size_laber", default=512, type=int)
+
+    # TER
+    parser.add_argument("--max_ep_length_ter", default=200, type=int)
+    parser.add_argument("--eta_ter", default=0.4, type=float)
+
     # ppo
     parser.add_argument("--eps", default=0.2, type=float)
 
     parser.add_argument("--buffer_size", default=1e6, type=int)
 
     parser.add_argument("--interval", default=1_000, type=int)
-    parser.add_argument("--k", default=1, type=int)
+    parser.add_argument("--k", default=2, type=int)
     parser.add_argument("--k_NN", default=10, type=int)
+    parser.add_argument("--lmbda", default=0.5, type=float)
 
     parser.add_argument("--seed", default=0, type=int)
     parser.add_argument('--d4rl_path', default="./d4rl_datasets", type=str)
@@ -374,6 +391,12 @@ if __name__ == "__main__":
         elif "mo" in args.env:
             import mo_gymnasium as gym
 
+        elif "MT" in args.env:
+            import gymnasium as gym
+            import metaworld
+
+            env = gym.make(args.env, env_name=args.env_name, seed=args.seed)
+
         # environment
         env = gym.make(args.env)
         eval_env = gym.make(args.env)
@@ -403,6 +426,7 @@ if __name__ == "__main__":
     print("---------------------------------------")
     print(f"Algorithm: {args.policy}, N: {args.N}, Environment: {args.env}, Seed: {args.seed}, "
           f"Interval: {args.interval:,.0f}, K: {args.k}, kNN: {args.k_NN}, "
+          f"lmbda: {args.lmbda:,.2f}, "
           f"Device: {RL_agent.device}")
     print("---------------------------------------")
 

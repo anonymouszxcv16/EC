@@ -271,12 +271,14 @@ if __name__ == '__main__':
 
     # offline
     parser.add_argument('--alpha_cql', default=.01, type=float)
-    parser.add_argument("--lmbda", default=.1, type=float)
+    # parser.add_argument("--lmbda", default=.1, type=float)
+    # parser.add_argument("--lmbda_cql", default=.1, type=float)
 
     # Corrector
     parser.add_argument("--interval", default=1_000, type=int)
-    parser.add_argument("--k", default=1, type=int)
+    parser.add_argument("--k", default=2, type=int)
     parser.add_argument("--k_NN", default=10, type=int)
+    parser.add_argument("--lmbda", default=0.5, type=float)
 
     # Architecture
     parser.add_argument("--hdim", default=256, type=int)
@@ -300,7 +302,7 @@ if __name__ == '__main__':
 
     # Evaluation
     parser.add_argument("--max_timesteps", default=int(1e6), type=int)
-    parser.add_argument("--timesteps_before_training", default=25_000, type=int)
+    parser.add_argument("--timesteps_before_training", default=1_000, type=int)
     parser.add_argument("--eval_freq", default=5_000, type=int)
     parser.add_argument("--eval_eps", default=10, type=int)
 
@@ -372,7 +374,10 @@ if __name__ == '__main__':
 
     print("---------------------------------------")
     print(f"Policy: {args.policy}, N: {args.N}, State Space: {args.state_shape}, Action Space: {args.n_actions},"
-          f" Seed: {args.seed}, Device: {args.device}")
+          f" Seed: {args.seed}, "
+          f"Interval: {args.interval:,.0f}, K: {args.k}, kNN: {args.k_NN}, "
+          f"lmbda: {args.lmbda:,.2f}, "
+          f"Device: {args.device}")
     print("---------------------------------------")
 
     # Seed.

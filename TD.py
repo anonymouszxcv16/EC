@@ -238,10 +238,12 @@ class Agent(object):
         # Experience Replay
         self.conscious_replay = buffer.LAP(self.state_dim, self.action_dim, self.hp.zs_dim, self.device, self.args, self.args.buffer_size,
                                            self.hp.batch_size, self.max_action, normalize_actions=True,
-										   prioritized="MC" in self.args.policy or "PER" in self.args.policy or "PSER" in self.args.policy or "RELO" in self.args.policy)
+										   prioritized="MC" in self.args.policy or "PER" in self.args.policy or "PSER" in self.args.policy or "RELO" in self.args.policy
+                                           or "LABER" in self.args.policy)
         self.unconscious_replay = buffer.LAP(self.state_dim, self.action_dim, self.hp.zs_dim, self.device, self.args, self.args.buffer_size,
                                              self.hp.batch_size, self.max_action, normalize_actions=True,
-											 prioritized="MC" in self.args.policy or "PER" in self.args.policy or "PSER" in self.args.policy or "RELO" in self.args.policy)
+											 prioritized="MC" in self.args.policy or "PER" in self.args.policy or "PSER" in self.args.policy or "RELO" in self.args.policy
+                                             or "LABER" in self.args.policy)
 
         if "CQL" in self.args.policy:
             self.cql_alpha = torch.tensor(1.0, requires_grad=True, device=self.device)

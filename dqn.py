@@ -29,22 +29,42 @@ class ReplayMemory:
         self.zsa = torch.zeros((capacity, args.zs_dim)).to(args.device)
         self.done = torch.zeros((capacity, 1), dtype=torch.bool, device=args.device)
 
-        self.priority = torch.ones((capacity,), dtype=torch.float32, device=args.device)
+        self.priority = torch.ones((capacity, 1), dtype=torch.float32, device=args.device)
 
     # Select tuples whose rewards does not fit to their immediate rewards
     def select(self):
         # topk correction priorities
-        idxs = self.priority.topk(k=min(self.args.k, self.size), largest=True)[1]
+        idxs = self.priority.topk(k=min(self.args.k, self.size), largest=True, dim=0)[1]
+        idxs = idxs[:, 0]
 
         # topk_NN closest state
-        sim_idxs = [(self.state[idx] - torch.cat((self.state[:idx],
-                                                self.state[idx + 1:self.size]))).abs().mean(dim=1).topk(k=self.args.k_NN,
+        # sim_idxs = [(self.state[idx] - torch.cat((self.state[:idx],
+        #                                         self.state[idx + 1:self.size]))).abs().mean(dim=1).topk(k=self.args.k_NN,
+        #                                                                                               largest=False)[1]
+        #             for idx in idxs][0]
+        sim_idxs = [(self.zsa[idx] - torch.cat((self.zsa[:idx],
+                                                self.zsa[idx + 1:self.size]))).abs().mean(dim=1).topk(k=self.args.k_NN,
                                                                                                       largest=False)[1]
-                    for idx in idxs][0]
+                    for idx in idxs]
 
         # avg topk_NN rewards
+        # to_correct = (self.state[idxs], self.action[idxs], self.next_state[idxs], self.reward[idxs],
+        #               torch.tensor([(self.reward[sim_idx]) for sim_idx in sim_idxs]).mean(),
+        #               self.done[idxs])
+
         to_correct = (self.state[idxs], self.action[idxs], self.next_state[idxs], self.reward[idxs],
-                      torch.tensor([(self.reward[sim_idx]) for sim_idx in sim_idxs]).mean(),
+
+                      # immediate reward average
+                      # torch.tensor([(self.reward[sim_idx]) for sim_idx in sim_idxs]).mean(),
+                      torch.tensor(
+                          [torch.tensor([(self.reward[sim_idx]) for sim_idx in sim_idxs[(idx)]]).mean() for idx in
+                           range(len(idxs))]).unsqueeze(-1),
+
+                      # monte carlo return average
+                      # torch.tensor([(self.mc_score[sim_idx]) for sim_idx in sim_idxs]).mean(),
+                      # torch.tensor(
+                      #     [torch.tensor([(self.mc_score[sim_idx]) for sim_idx in sim_idxs[(idx)]]).mean() for idx in
+                      #      range(len(idxs))]).unsqueeze(-1),
                       self.done[idxs])
         self.remove(idxs)
 
@@ -52,15 +72,21 @@ class ReplayMemory:
 
     def remove(self, idxs):
         for idx in idxs:
-            for item in [self.state, self.action, self.next_state, self.reward, self.zsa, self.done]:
+            for item in [self.state, self.action, self.next_state, self.reward, self.zsa, self.done, self.priority]:
                 item[idx:, :] = torch.cat((item[idx + 1:, :], torch.zeros((1, item.shape[1])).to(self.args.device)))
 
         self.size -= len(idxs)
 
+        self.ptr -= len(idxs)
+
     # Fit all rewards of tuples up to <fit_max> tuples according the conscious replay value reward ratio
     def fit(self):
         idxs = range(self.size)
-        self.reward[:self.size, 0] = self.correction[idxs, 0]
+        # print(self.reward[:self.size, 0], self.correction[idxs, 0])
+        # self.reward[:self.size, 0] = self.correction[idxs, 0]
+        self.reward[:self.size, 0] = (1 - self.args.lmbda) * self.reward[:self.size, 0] + self.args.lmbda * \
+                                     self.correction[idxs, 0]
+        # print(self.reward[:self.size, 0], "\n")
 
         sample = self.sample()
         self.remove(idxs)
@@ -104,7 +130,8 @@ class ReplayMemory:
         return batch
 
     def update_priorities(self, idxs, td_errors):
-        self.priority[idxs] = td_errors.squeeze().detach()
+        # print(td_errors.unsqueeze(-1).shape)
+        self.priority[idxs, :] = td_errors.unsqueeze(-1) # .squeeze().detach()
 
     # Load offline dataset.
     def load_D4RL(self, dataset, preprocessor):
